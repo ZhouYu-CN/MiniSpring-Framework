@@ -30,4 +30,8 @@ public final class BeanDefinitionRegistry {
                 .filter(definition -> requiredType.isAssignableFrom(definition.implClass()))
                 .toList();
     }
+
+    void clear() {
+        definitions.clear();
+    }
 }
