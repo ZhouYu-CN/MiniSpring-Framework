@@ -1,0 +1,33 @@
+package edu.whu.minispring.beans;
+
+import edu.whu.minispring.exception.BeanException;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Stores bean definitions in registration order. */
+public final class BeanDefinitionRegistry {
+    private final Map<String, BeanDefinition> definitions = new LinkedHashMap<>();
+
+    public void register(BeanDefinition definition) {
+        String name = definition.name();
+        if (definitions.putIfAbsent(name, definition) != null) {
+            throw new BeanException("A bean named '" + name + "' is already registered");
+        }
+    }
+
+    public BeanDefinition getByName(String name) {
+        BeanDefinition definition = definitions.get(name);
+        if (definition == null) {
+            throw new BeanException("No bean named '" + name + "' is registered");
+        }
+        return definition;
+    }
+
+    public List<BeanDefinition> findAssignableTo(Class<?> requiredType) {
+        return definitions.values().stream()
+                .filter(definition -> requiredType.isAssignableFrom(definition.implClass()))
+                .toList();
+    }
+}
