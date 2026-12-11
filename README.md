@@ -1,6 +1,6 @@
 # MiniSpring Framework
 
-MiniSpring 是一个使用 Java 编写的小型 IoC/AOP 容器。场地登记和图书借阅两个示例通过显式注册接入容器。
+MiniSpring 是一个使用 Java 编写的小型 IoC/AOP 容器。应用通过 `MiniApplicationContext` 显式注册 Bean、启动上下文，再按名称或业务接口查询对象。
 
 ## 工程结构
 
@@ -19,6 +19,16 @@ MiniSpring 是一个使用 Java 编写的小型 IoC/AOP 容器。场地登记和
 mvn clean verify
 ```
 
-本阶段可构建四个模块，并提供 `BeanFactory`、`BeanException`、`ScopeType` 和 A 负责的三个注解。真实容器、业务演示及验收测试随实现阶段接入。
+## 容器与场地联调
+
+在项目根目录运行以下命令，复现容器接线和场地登记的验收示例。
+
+```text
+mvn -pl minispring-tests -am "-Dtest=MiniApplicationContextAopTest,MiniApplicationContextMetricsTest,VenueServiceTest,VenueContextTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+```
+
+容器联调覆盖代理接口注入、外部查找计数和内部依赖解析（T11–T13）。[容器代理示例](./minispring-tests/src/test/java/edu/whu/minispring/context/MiniApplicationContextAopTest.java) · [统计示例](./minispring-tests/src/test/java/edu/whu/minispring/context/MiniApplicationContextMetricsTest.java)
+
+场地联调注册两种通知实现，通过 `VenueOperations` 代理登记活动 `A-801`，核对唯一的登记记录、邮件通知和拦截轨迹（T14、V02）。[场地示例](./minispring-tests/src/test/java/edu/whu/demo/venue/VenueContextTest.java)
 
 容器公开签名、显式注册示例和联调约定见[接口约定](./docs/接口约定.md)，模块依赖与验收编号见[需求分析与总体设计](./docs/需求分析与总体设计.md)。

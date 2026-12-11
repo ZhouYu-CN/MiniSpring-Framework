@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Objects;
 
 import edu.whu.minispring.annotation.Qualifier;
+import edu.whu.minispring.aop.ProxyFactory;
 import edu.whu.minispring.exception.BeanException;
 import edu.whu.minispring.lifecycle.BeanLifecycle;
 import edu.whu.minispring.scope.PrototypeScope;
@@ -28,13 +29,19 @@ public final class DefaultBeanFactory implements BeanFactory, AutoCloseable {
     }
 
     private final BeanDefinitionRegistry registry;
+    private final ProxyFactory proxyFactory;
     private final SingletonScope singletonScope = new SingletonScope();
     private final Scope prototypeScope = new PrototypeScope();
     private final Deque<String> creationPath = new ArrayDeque<>();
     private State state = State.NEW;
 
     public DefaultBeanFactory(BeanDefinitionRegistry registry) {
+        this(registry, target -> target);
+    }
+
+    public DefaultBeanFactory(BeanDefinitionRegistry registry, ProxyFactory proxyFactory) {
         this.registry = Objects.requireNonNull(registry, "registry");
+        this.proxyFactory = Objects.requireNonNull(proxyFactory, "proxyFactory");
     }
 
     public void register(String name, Class<?> implClass, ScopeType scope) {
@@ -103,8 +110,10 @@ public final class DefaultBeanFactory implements BeanFactory, AutoCloseable {
     private <T> T getExposed(BeanDefinition definition, Class<T> requiredType) {
         Object exposed = getInstance(definition).exposed();
         if (!requiredType.isInstance(exposed)) {
+            List<String> interfaces = Arrays.stream(exposed.getClass().getInterfaces()).map(Class::getName).toList();
             throw new BeanException("Bean '" + definition.name() + "' cannot supply required type "
-                    + requiredType.getName() + " (exposed type " + exposed.getClass().getName() + ")");
+                    + requiredType.getName() + " (exposed type " + exposed.getClass().getName()
+                    + ", available interfaces " + interfaces + ")");
         }
         return requiredType.cast(exposed);
     }
@@ -127,9 +136,29 @@ public final class DefaultBeanFactory implements BeanFactory, AutoCloseable {
         try {
             Object target = instantiate(definition);
             BeanLifecycle.initialize(name, target);
-            return new BeanInstance(target, target);
+            return new BeanInstance(target, createExposed(definition, target));
         } finally {
             creationPath.removeLast();
+        }
+    }
+
+    private Object createExposed(BeanDefinition definition, Object target) {
+        try {
+            Object exposed = proxyFactory.createProxyIfNecessary(target);
+            if (exposed == null) {
+                throw new BeanException("ProxyFactory returned null for bean '" + definition.name() + "'");
+            }
+            return exposed;
+        } catch (RuntimeException | Error failure) {
+            if (definition.scope() == ScopeType.SINGLETON) {
+                // 目标已初始化，但代理创建失败，单例缓存不会接管这个对象。
+                try {
+                    BeanLifecycle.destroy(definition.name(), target);
+                } catch (BeanException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
         }
     }
 
