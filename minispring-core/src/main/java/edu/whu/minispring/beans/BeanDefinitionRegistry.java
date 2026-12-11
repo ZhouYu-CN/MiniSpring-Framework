@@ -1,12 +1,12 @@
 package edu.whu.minispring.beans;
 
-import edu.whu.minispring.exception.BeanException;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Stores bean definitions in registration order. */
+import edu.whu.minispring.exception.BeanException;
+
+/** 按注册顺序保存 Bean 定义。 */
 public final class BeanDefinitionRegistry {
     private final Map<String, BeanDefinition> definitions = new LinkedHashMap<>();
 

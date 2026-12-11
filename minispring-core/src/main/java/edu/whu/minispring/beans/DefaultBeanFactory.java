@@ -1,15 +1,15 @@
 package edu.whu.minispring.beans;
 
-import edu.whu.minispring.exception.BeanException;
-import edu.whu.minispring.scope.ScopeType;
-
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Objects;
 
-/** Supports explicit registration and lazy construction of beans with no dependencies. */
+import edu.whu.minispring.exception.BeanException;
+import edu.whu.minispring.scope.ScopeType;
+
+/** 支持显式注册 Bean，并在请求时按需创建无依赖的实例。 */
 public final class DefaultBeanFactory implements BeanFactory {
     private enum State {
         NEW,
