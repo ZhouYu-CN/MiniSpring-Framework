@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Stores bean definitions in registration order. */
+/** 按注册顺序保存 Bean 定义。 */
 public final class BeanDefinitionRegistry {
     private final Map<String, BeanDefinition> definitions = new LinkedHashMap<>();
 
@@ -29,5 +29,9 @@ public final class BeanDefinitionRegistry {
         return definitions.values().stream()
                 .filter(definition -> requiredType.isAssignableFrom(definition.implClass()))
                 .toList();
+    }
+
+    void clear() {
+        definitions.clear();
     }
 }

@@ -1,22 +1,36 @@
 package edu.whu.minispring.beans;
 
+import edu.whu.minispring.annotation.Qualifier;
 import edu.whu.minispring.exception.BeanException;
+import edu.whu.minispring.lifecycle.BeanLifecycle;
+import edu.whu.minispring.scope.PrototypeScope;
+import edu.whu.minispring.scope.Scope;
 import edu.whu.minispring.scope.ScopeType;
+import edu.whu.minispring.scope.SingletonScope;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Parameter;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 
-/** Supports explicit registration and lazy construction of beans with no dependencies. */
-public final class DefaultBeanFactory implements BeanFactory {
+/** 负责 Bean 的显式注册、按需创建和关闭清理。 */
+public final class DefaultBeanFactory implements BeanFactory, AutoCloseable {
     private enum State {
         NEW,
-        RUNNING
+        RUNNING,
+        CLOSED
     }
 
     private final BeanDefinitionRegistry registry;
+    private final SingletonScope singletonScope = new SingletonScope();
+    private final Scope prototypeScope = new PrototypeScope();
+    private final Deque<String> creationPath = new ArrayDeque<>();
     private State state = State.NEW;
 
     public DefaultBeanFactory(BeanDefinitionRegistry registry) {
@@ -36,12 +50,45 @@ public final class DefaultBeanFactory implements BeanFactory {
     @Override
     public Object getBean(String name) {
         requireState(State.RUNNING, "getBean");
-        return createBean(registry.getByName(name));
+        return getInstance(registry.getByName(name)).exposed();
     }
 
     @Override
     public <T> T getBean(Class<T> requiredType) {
         requireState(State.RUNNING, "getBean");
+        return getExposed(findByType(requiredType), requiredType);
+    }
+
+    @Override
+    public void close() {
+        if (state == State.CLOSED) {
+            return;
+        }
+        state = State.CLOSED;
+
+        var singletons = singletonScope.drain();
+        List<BeanException> failures = new ArrayList<>();
+        try {
+            for (var entry : singletons.reversed().entrySet()) {
+                try {
+                    BeanLifecycle.destroy(entry.getKey(), entry.getValue().target());
+                } catch (BeanException failure) {
+                    failures.add(failure);
+                }
+            }
+        } finally {
+            registry.clear();
+        }
+        if (!failures.isEmpty()) {
+            BeanException firstFailure = failures.getFirst();
+            BeanException error = new BeanException("Failed to destroy " + failures.size() + " of "
+                    + singletons.size() + " singleton beans. " + firstFailure.getMessage(), firstFailure);
+            failures.stream().skip(1).forEach(error::addSuppressed);
+            throw error;
+        }
+    }
+
+    private BeanDefinition findByType(Class<?> requiredType) {
         List<BeanDefinition> candidates = registry.findAssignableTo(requiredType);
         if (candidates.isEmpty()) {
             throw new BeanException("No bean matches type " + requiredType.getName());
@@ -50,7 +97,55 @@ public final class DefaultBeanFactory implements BeanFactory {
             List<String> names = candidates.stream().map(BeanDefinition::name).toList();
             throw new BeanException("Type " + requiredType.getName() + " matches multiple beans " + names);
         }
-        return requiredType.cast(createBean(candidates.getFirst()));
+        return candidates.getFirst();
+    }
+
+    private <T> T getExposed(BeanDefinition definition, Class<T> requiredType) {
+        Object exposed = getInstance(definition).exposed();
+        if (!requiredType.isInstance(exposed)) {
+            throw new BeanException("Bean '" + definition.name() + "' cannot supply required type "
+                    + requiredType.getName() + " (exposed type " + exposed.getClass().getName() + ")");
+        }
+        return requiredType.cast(exposed);
+    }
+
+    private BeanInstance getInstance(BeanDefinition definition) {
+        Scope scope = switch (definition.scope()) {
+            case SINGLETON -> singletonScope;
+            case PROTOTYPE -> prototypeScope;
+        };
+        return scope.get(definition.name(), () -> createBean(definition));
+    }
+
+    private BeanInstance createBean(BeanDefinition definition) {
+        String name = definition.name();
+        if (creationPath.contains(name)) {
+            throw new BeanException("Circular dependency: " + String.join(" → ", creationPath) + " → " + name);
+        }
+
+        creationPath.addLast(name);
+        try {
+            Object target = instantiate(definition);
+            BeanLifecycle.initialize(name, target);
+            return new BeanInstance(target, target);
+        } finally {
+            creationPath.removeLast();
+        }
+    }
+
+    private Object resolveDependency(Parameter parameter) {
+        Class<?> requiredType = parameter.getType();
+        Qualifier qualifier = parameter.getAnnotation(Qualifier.class);
+        if (qualifier == null) {
+            return getExposed(findByType(requiredType), requiredType);
+        }
+
+        BeanDefinition definition = registry.getByName(qualifier.value());
+        if (!requiredType.isAssignableFrom(definition.implClass())) {
+            throw new BeanException("Bean '" + definition.name() + "' of type " + definition.implClass().getName()
+                    + " cannot supply dependency of type " + requiredType.getName());
+        }
+        return getExposed(definition, requiredType);
     }
 
     private void requireState(State requiredState, String operation) {
@@ -59,7 +154,7 @@ public final class DefaultBeanFactory implements BeanFactory {
         }
     }
 
-    private Object createBean(BeanDefinition definition) {
+    private Object instantiate(BeanDefinition definition) {
         Class<?> implClass = definition.implClass();
         String beanDescription = "Bean '" + definition.name() + "' (" + implClass.getName() + ")";
         if (Modifier.isAbstract(implClass.getModifiers())) {
@@ -72,15 +167,13 @@ public final class DefaultBeanFactory implements BeanFactory {
                     + constructors.length);
         }
         Constructor<?> constructor = constructors[0];
-        if (constructor.getParameterCount() != 0) {
-            throw new BeanException(beanDescription + " requires a no-argument public constructor at this stage");
+        if (!constructor.canAccess(null) && !constructor.trySetAccessible()) {
+            throw new BeanException(beanDescription + " has an inaccessible constructor");
         }
+        Object[] arguments = Arrays.stream(constructor.getParameters()).map(this::resolveDependency).toArray();
 
         try {
-            if (!constructor.canAccess(null) && !constructor.trySetAccessible()) {
-                throw new BeanException(beanDescription + " has an inaccessible constructor");
-            }
-            return constructor.newInstance();
+            return constructor.newInstance(arguments);
         } catch (InvocationTargetException failure) {
             throw new BeanException("Could not create " + beanDescription, failure.getCause());
         } catch (ReflectiveOperationException failure) {
