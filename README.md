@@ -31,4 +31,14 @@ mvn -pl minispring-tests -am "-Dtest=MiniApplicationContextAopTest,MiniApplicati
 
 场地联调注册两种通知实现，通过 `VenueOperations` 代理登记活动 `A-801`，核对唯一的登记记录、邮件通知和拦截轨迹（T14、V02）。[场地示例](./minispring-tests/src/test/java/edu/whu/demo/venue/VenueContextTest.java)
 
+## 图书借阅联调
+
+在项目根目录运行以下命令，复现图书借阅规则、状态转换、成功事件、短信适配及真实容器下的代理增强（T15–T18、L01–L08）。
+
+```text
+mvn -pl minispring-tests -am "-Dtest=BookStateTest,LibraryBorrowTest,SmsNoticeAdapterTest,LibraryContextTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+```
+
+其中 `BookStateTest`、`LibraryBorrowTest`、`SmsNoticeAdapterTest` 是不依赖容器的业务单元测试，`LibraryContextTest` 使用真实 `MiniApplicationContext` 分别装配模拟邮件和短信适配器，验证无需修改 `minispring-core` 即可切换通知渠道并保持 AOP 生效。[图书上下文示例](./minispring-tests/src/test/java/edu/whu/demo/library/LibraryContextTest.java) · [短信适配测试](./minispring-tests/src/test/java/edu/whu/demo/library/SmsNoticeAdapterTest.java)
+
 容器公开签名、显式注册示例和联调约定见[接口约定](./docs/接口约定.md)，模块依赖与验收编号见[需求分析与总体设计](./docs/需求分析与总体设计.md)。
