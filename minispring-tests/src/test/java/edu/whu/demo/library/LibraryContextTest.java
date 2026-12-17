@@ -46,19 +46,36 @@ class LibraryContextTest {
             assertSame(library, context.getBean(LibraryOperations.class));
             assertSame(library, context.getBean("libraryService"));
 
+            BorrowRecordStore records = context.getBean(BorrowRecordStore.class);
+            LegacySmsClient smsClient = context.getBean(LegacySmsClient.class);
+            // 先取齐核对结果需要的组件，单独观察借阅和拒借是否改变容器访问统计。
+            var lookupsBeforeBorrow = context.getBeanAccessStats();
             trace.clear();
             BorrowRecord student = library.borrow(new BorrowRequest("S-01", STUDENT, "B-001"));
 
             assertEquals(new BorrowRecord("S-01", "B-001", 14), student);
             assertEquals(MONITORED_TRACE, trace);
             assertSame(BookState.BORROWED, bookStore.get("B-001").getState());
-            assertEquals(List.of(student), context.getBean(BorrowRecordStore.class).getRecords());
-            assertEquals(1, noticeListener.getReceivedCount());
-            assertEquals(1, auditListener.getAuditCount());
-            LegacySmsClient smsClient = context.getBean(LegacySmsClient.class);
-            assertEquals(1, smsClient.getPushCount());
-            assertEquals(List.of(new LegacySmsClient.PushedText("S-01", "借阅成功:B-001:14天")),
-                    smsClient.getPushedTexts());
+            assertEquals(List.of(student), records.getRecords());
+            var studentEvent = new BorrowSucceededEvent(student);
+            assertEquals(List.of(studentEvent), noticeListener.getReceivedEvents());
+            assertEquals(List.of(student), auditListener.getAuditedRecords());
+            var studentText = new LegacySmsClient.PushedText("S-01", "借阅成功:B-001:14天");
+            assertEquals(List.of(studentText), smsClient.getPushedTexts());
+            assertEquals(lookupsBeforeBorrow, context.getBeanAccessStats());
+
+            // 重借经过同一代理，异常退出仍然收尾，不能再写记录、发布事件或发送短信。
+            trace.clear();
+            IllegalStateException duplicate = assertThrows(IllegalStateException.class,
+                    () -> library.borrow(new BorrowRequest("S-02", STUDENT, "B-001")));
+            assertTrue(duplicate.getMessage().contains("BORROWED"), duplicate::getMessage);
+            assertEquals(MONITORED_TRACE, trace);
+            assertSame(BookState.BORROWED, bookStore.get("B-001").getState());
+            assertEquals(List.of(student), records.getRecords());
+            assertEquals(List.of(studentEvent), noticeListener.getReceivedEvents());
+            assertEquals(List.of(student), auditListener.getAuditedRecords());
+            assertEquals(List.of(studentText), smsClient.getPushedTexts());
+            assertEquals(lookupsBeforeBorrow, context.getBeanAccessStats());
 
             trace.clear();
             BorrowRecord teacher = library.borrow(new BorrowRequest("T-01", TEACHER, "B-002"));
@@ -71,7 +88,8 @@ class LibraryContextTest {
                     smsClient.getPushedTexts().get(1));
             assertEquals(2, noticeListener.getReceivedCount());
             assertEquals(2, auditListener.getAuditCount());
-            assertEquals(List.of(student, teacher), context.getBean(BorrowRecordStore.class).getRecords());
+            assertEquals(List.of(student, teacher), records.getRecords());
+            assertEquals(lookupsBeforeBorrow, context.getBeanAccessStats());
         }
     }
 
@@ -98,13 +116,18 @@ class LibraryContextTest {
 
             trace.clear();
             BorrowRecord student = library.borrow(new BorrowRequest("S-01", STUDENT, "B-001"));
-            BorrowRecord teacher = library.borrow(new BorrowRequest("T-01", TEACHER, "B-002"));
-
             assertEquals(new BorrowRecord("S-01", "B-001", 14), student);
+            assertEquals(MONITORED_TRACE, trace);
+            assertSame(BookState.BORROWED, bookStore.get("B-001").getState());
+            assertEquals(List.of(student), context.getBean(BorrowRecordStore.class).getRecords());
+            assertEquals(1, noticeListener.getReceivedCount());
+            assertEquals(1, auditListener.getAuditCount());
+            assertEquals(1, context.getBean(EmailNoticeSender.class).getSendCount());
+
+            trace.clear();
+            BorrowRecord teacher = library.borrow(new BorrowRequest("T-01", TEACHER, "B-002"));
             assertEquals(new BorrowRecord("T-01", "B-002", 30), teacher);
-            assertEquals(List.of(
-                    "log-enter", "timer-start", "timer-end", "log-exit",
-                    "log-enter", "timer-start", "timer-end", "log-exit"), trace);
+            assertEquals(MONITORED_TRACE, trace);
             assertEquals(List.of(
                     new EmailNoticeSender.SentNotice("S-01", "借阅成功:B-001:14天"),
                     new EmailNoticeSender.SentNotice("T-01", "借阅成功:B-002:30天")),
